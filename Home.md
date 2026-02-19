@@ -1,5 +1,3 @@
-# netSSL Wiki
-
 netSSL is a certificate lifecycle management tool for Cisco UC platforms (CUCM, CUC, ISE) and general SSH-accessible systems (ESXi, PiKVM, Linux servers). It automates Let's Encrypt and ZeroSSL certificate issuance, installation, and renewal.
 
 ## Supported Connection Types
