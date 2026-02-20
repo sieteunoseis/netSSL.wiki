@@ -2,6 +2,29 @@
 
 Common issues and solutions for netSSL certificate management.
 
+## Docker Permission Issues
+
+### EACCES: Permission Denied on Accounts/DB/Logs
+
+**Symptom:** `EACCES: permission denied, open '/app/backend/accounts/connection-3/prod/certificate.csr'`
+
+**Cause:** The container runs as `appuser` (UID 100, GID 101). Host-mounted volumes must be writable by this user. This commonly happens after copying files from another machine via `scp`.
+
+**Fix:**
+```bash
+# Fix ownership on all mounted volumes
+sudo chown -R 100:101 db/ accounts/ logs/
+sudo chmod -R 755 db/ accounts/ logs/
+```
+
+**Verify the UID/GID:**
+```bash
+docker exec netssl-dashboard id appuser
+# Expected: uid=100(appuser) gid=101(appgroup)
+```
+
+> **Tip:** Always run `chown` after copying files into the mounted volumes. No container restart needed — the fix takes effect immediately.
+
 ## Certificate Issues
 
 ### Certificate Not Trusted by Browser

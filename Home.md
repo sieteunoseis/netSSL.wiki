@@ -44,6 +44,55 @@ LETSENCRYPT_EMAIL=you@example.com # Email for Let's Encrypt registration
 ACCOUNTS_DIR=./accounts           # Certificate storage directory
 ```
 
+## Docker Deployment
+
+### Docker Compose
+
+```yaml
+services:
+  app:
+    image: ghcr.io/sieteunoseis/netssl:latest
+    container_name: netssl-dashboard
+    ports:
+      - "3400:80"
+    environment:
+      - LETSENCRYPT_STAGING=${LETSENCRYPT_STAGING:-false}
+      - LOG_TO_FILE=${LOG_TO_FILE:-true}
+      - LOG_MAX_SIZE=${LOG_MAX_SIZE:-20m}
+      - LOG_MAX_FILES=${LOG_MAX_FILES:-14d}
+      # ... see .env.example for all options
+    volumes:
+      - ./db:/app/backend/db              # Persist database
+      - ./accounts:/app/backend/accounts  # Persist certificates
+      - ./logs:/app/backend/logs          # Persist log files
+    restart: always
+```
+
+### Volume Directory Setup
+
+The container runs as `appuser` (UID 100, GID 101). Host-mounted volumes must be writable by this user:
+
+```bash
+# Create directories
+mkdir -p db accounts logs
+
+# Set ownership to match container's appuser:appgroup
+sudo chown -R 100:101 db accounts logs
+sudo chmod -R 755 db accounts logs
+```
+
+> **Important:** If you copy files into these directories (e.g., migrating a database or accounts from another instance), you must fix ownership afterward:
+> ```bash
+> sudo chown -R 100:101 db/ accounts/ logs/
+> ```
+> Without this, the container will get `EACCES: permission denied` errors when writing certificates, logs, or database changes.
+
+To verify the UID/GID inside a running container:
+```bash
+docker exec netssl-dashboard id appuser
+# Expected: uid=100(appuser) gid=101(appgroup)
+```
+
 ## Certificate Storage
 
 Certificates are stored per-connection in isolated directories:
