@@ -70,28 +70,102 @@ services:
 
 ### Volume Directory Setup
 
-The container runs as `appuser` (UID 100, GID 101). Host-mounted volumes must be writable by this user:
+The container runs as `appuser`. Host-mounted volumes must be writable by this user. **Always verify the actual UID/GID** first, as it may vary between builds:
 
 ```bash
-# Create directories
+# 1. Check the container's UID/GID
+docker exec netssl-dashboard id appuser
+# Example output: uid=102(appuser) gid=103(appgroup)
+
+# 2. Create directories
 mkdir -p db accounts logs
 
-# Set ownership to match container's appuser:appgroup
-sudo chown -R 100:101 db accounts logs
+# 3. Set ownership using the UID:GID from step 1
+sudo chown -R 102:103 db accounts logs
 sudo chmod -R 755 db accounts logs
 ```
 
-> **Important:** If you copy files into these directories (e.g., migrating a database or accounts from another instance), you must fix ownership afterward:
-> ```bash
-> sudo chown -R 100:101 db/ accounts/ logs/
-> ```
-> Without this, the container will get `EACCES: permission denied` errors when writing certificates, logs, or database changes.
+> **Important:** If you copy files into these directories (e.g., migrating a database or accounts from another instance), you must fix ownership afterward using the UID:GID from `id appuser`. Without this, the container will get `EACCES: permission denied` errors.
 
-To verify the UID/GID inside a running container:
-```bash
-docker exec netssl-dashboard id appuser
-# Expected: uid=100(appuser) gid=101(appgroup)
+> **Tip:** You can also check permissions from the Admin > Diagnostics page inside netSSL, which shows the process UID/GID and tests read/write access to each directory.
+
+### Reverse Proxy Setup (WebSocket Support)
+
+netSSL uses WebSocket connections for real-time renewal progress updates. If you run netSSL behind a reverse proxy, you **must** enable WebSocket support or the progress bars and real-time status updates won't work.
+
+#### Nginx Proxy Manager (Recommended)
+
+1. Open your Nginx Proxy Manager admin panel
+2. Edit the proxy host for your netSSL domain
+3. On the **Details** tab, enable the **"Websockets Support"** toggle
+4. Save
+
+That's it — NPM handles all the WebSocket headers automatically.
+
+#### Nginx (Manual)
+
+Add WebSocket headers to your server block or location:
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name netssl.example.com;
+
+    location / {
+        proxy_pass http://localhost:3400;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection 'upgrade';
+        proxy_set_header Host $host;
+        proxy_cache_bypass $http_upgrade;
+        proxy_read_timeout 86400s;
+    }
+}
 ```
+
+The key headers are `Upgrade` and `Connection` — without these, WebSocket connections will fail with a 502 error.
+
+#### Traefik
+
+Add these labels to your netSSL service in `docker-compose.yml`:
+
+```yaml
+services:
+  app:
+    image: ghcr.io/sieteunoseis/netssl:latest
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.netssl.rule=Host(`netssl.example.com`)"
+      - "traefik.http.routers.netssl.entrypoints=websecure"
+      - "traefik.http.routers.netssl.tls.certresolver=letsencrypt"
+      - "traefik.http.services.netssl.loadbalancer.server.port=80"
+```
+
+Traefik v2+ supports WebSocket connections by default — no extra configuration needed. If you're using Traefik v1, add:
+
+```toml
+[frontends.netssl]
+  [frontends.netssl.headers]
+    customRequestHeaders = ["Connection:upgrade", "Upgrade:websocket"]
+```
+
+#### Caddy
+
+```
+netssl.example.com {
+    reverse_proxy localhost:3400
+}
+```
+
+Caddy supports WebSocket proxying out of the box — no extra headers needed.
+
+#### Verifying WebSocket Connectivity
+
+After configuring your reverse proxy, navigate to `/admin` in netSSL and click the **Diagnostics** tab. The WebSocket Status card will show:
+- **Connected** (green) — WebSocket is working
+- **Disconnected** (red) — Check your reverse proxy configuration
+
+You can also use the **Test WebSocket** button to measure round-trip latency.
 
 ## Certificate Storage
 
