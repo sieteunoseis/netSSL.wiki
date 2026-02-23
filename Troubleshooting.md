@@ -200,6 +200,38 @@ See [[ISE Setup#Known Issues]] for details.
 
 **Fix:** Re-run renewal — the system will retry all nodes. Already-installed certs on successful nodes will be skipped or updated.
 
+## Catalyst Center Issues
+
+### Authentication Fails (401)
+
+**Cause:** Wrong credentials, locked account, or API access restricted.
+
+**Fix:** Verify credentials:
+```bash
+curl -sk -X POST \
+  -u admin:password \
+  https://cc-host.example.com/dna/system/api/v1/auth/token
+```
+
+### Certificate Upload Fails
+
+**Cause:** Task error after multipart upload.
+
+**Debug:** Check renewal logs for the task failure reason. Common causes:
+- Private key doesn't match the certificate
+- Certificate format is invalid
+- Certificate already exists with the same CN
+
+**Fix:** Check the Catalyst Center GUI under **System** > **Settings** > **Certificates** for import status.
+
+### Task Polling Timeout
+
+**Cause:** Certificate import taking longer than 2 minutes.
+
+**Fix:** Check CC System Health. The certificate may still be processing — verify in the CC GUI.
+
+See [[Catalyst Center Setup]] for the full guide.
+
 ## General Debugging
 
 ### View Renewal Logs

@@ -6,6 +6,7 @@ netSSL is a certificate lifecycle management tool for Cisco UC platforms (CUCM, 
 |------|-------------|-------------------|
 | **VOS** | Cisco CUCM, CUC, CER, IM&P | API upload + SSH restart |
 | **ISE** | Cisco ISE Admin & Guest Portal | REST API import |
+| **Catalyst Center** | Cisco Catalyst Center (formerly DNAC) | Token-auth REST API + multipart upload |
 | **General** | ESXi, PiKVM, Linux, any SSH host | SFTP upload + command restart |
 
 ## Quick Start
@@ -19,6 +20,7 @@ netSSL is a certificate lifecycle management tool for Cisco UC platforms (CUCM, 
 
 - [[VOS Setup]] — Cisco CUCM/CUC certificate management
 - [[ISE Setup]] — ISE Admin and Guest Portal certificates
+- [[Catalyst Center Setup]] — Cisco Catalyst Center (formerly DNAC) certificates
 - [[General Setup]] — ESXi, PiKVM, and Linux server certificates
 - [[DNS Providers]] — Configuring Cloudflare, Route53, DigitalOcean
 - [[Troubleshooting]] — Common issues and verification commands
