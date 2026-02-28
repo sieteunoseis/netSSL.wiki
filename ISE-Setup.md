@@ -15,19 +15,24 @@ The **API CSR + Bind** method is recommended because the private key never leave
 
 ### Supported Certificate Roles
 
-ISE certificates can serve multiple roles. Let's Encrypt certificates support the following:
+ISE certificates can serve multiple roles. Public CA certificates (Let's Encrypt, ZeroSSL) support the following:
 
-| Role | Supported with LE | Notes |
-|------|-------------------|-------|
+| Role | Supported | Notes |
+|------|-----------|-------|
 | Admin | Yes | ISE admin portal (port 443) |
 | Portal | Yes | Guest/Sponsor portals (port 8443/8445) |
 | EAP Authentication | Yes | 802.1X authentication |
-| RADIUS DTLS | Yes | Encrypted RADIUS |
 | SAML | Yes | SAML SSO |
-| pxGrid | No | Requires clientAuth EKU (LE only provides serverAuth) |
-| ISE Messaging | No | Requires clientAuth EKU |
 
-> **Note:** netSSL automatically strips pxGrid and ISE Messaging roles when using Let's Encrypt certificates.
+The following roles are **not supported** with public CA certificates and are not available in netSSL:
+
+| Role | Why Not Supported |
+|------|-------------------|
+| pxGrid | Requires both clientAuth and serverAuth EKU — public CAs only issue serverAuth |
+| ISE Messaging (IMS) | Requires both clientAuth and serverAuth EKU |
+| RADIUS DTLS | Requires clientAuth EKU |
+
+> **Note:** For pxGrid, IMS, and RADIUS DTLS, use ISE's internal CA or a private CA that issues dual-purpose certificates.
 
 ## Prerequisites
 
@@ -114,12 +119,11 @@ Select what the certificate will be used for. This determines which ISE service 
 
 | Purpose | Port | Roles Assigned |
 |---------|------|----------------|
-| **Multi-Use** | 443 | Admin, Portal, EAP, RADIUS DTLS |
+| **Multi-Use** | 443 | Admin, Portal, EAP |
 | **Admin** | 443 | Admin |
 | **Guest Portal** | 8443 | Portal |
 | **Sponsor Portal** | 8445 | Portal |
 | **EAP Authentication** | 443 | EAP |
-| **DTLS Authentication** | 443 | RADIUS DTLS |
 | **SAML** | 443 | SAML |
 
 #### ISE Node FQDNs
