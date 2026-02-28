@@ -1,217 +1,283 @@
-# ISE Setup (Admin & Guest Portal)
+# ISE Setup
 
-This guide covers certificate management for Cisco Identity Services Engine (ISE), including both Admin and Guest/Sponsor Portal certificates.
+This guide covers automated certificate management for Cisco Identity Services Engine (ISE) using Let's Encrypt via the ISE Open API.
 
 ## Overview
 
-ISE connections support two certificate use cases:
+netSSL supports two certificate installation methods for ISE:
 
-| Subtype | Use Case | Portal Port |
-|---------|----------|-------------|
-| **Admin** | ISE administration interface | 443 |
-| **Guest Portal** | Guest/Sponsor self-service portals | 8443 (guest) / 8445 (sponsor) |
+| Method | How It Works | Private Key Location |
+|--------|-------------|---------------------|
+| **API CSR + Bind** | CSR generated on ISE via API, signed by Let's Encrypt, bound back to ISE | Stays on ISE (never leaves the box) |
+| **Local CSR + Import** | CSR generated locally by netSSL, signed by Let's Encrypt, imported with private key | Stored in netSSL, uploaded to ISE |
 
-The workflow:
-1. CSR is generated (built-in wizard or ISE API)
-2. Certificate is requested from Let's Encrypt via DNS challenge
-3. CA certificates (intermediate + root) are imported to ISE trust store
-4. Identity certificate is imported to ISE node(s)
-5. Portal FQDN is updated in ISE admin (manual step for Guest Portal)
+The **API CSR + Bind** method is recommended because the private key never leaves ISE.
+
+### Supported Certificate Roles
+
+ISE certificates can serve multiple roles. Let's Encrypt certificates support the following:
+
+| Role | Supported with LE | Notes |
+|------|-------------------|-------|
+| Admin | Yes | ISE admin portal (port 443) |
+| Portal | Yes | Guest/Sponsor portals (port 8443/8445) |
+| EAP Authentication | Yes | 802.1X authentication |
+| RADIUS DTLS | Yes | Encrypted RADIUS |
+| SAML | Yes | SAML SSO |
+| pxGrid | No | Requires clientAuth EKU (LE only provides serverAuth) |
+| ISE Messaging | No | Requires clientAuth EKU |
+
+> **Note:** netSSL automatically strips pxGrid and ISE Messaging roles when using Let's Encrypt certificates.
 
 ## Prerequisites
 
-- Cisco ISE deployment with admin access
-- ISE Open API enabled (Administration > System > Settings > API Service Settings)
-- API admin account with appropriate permissions
-- DNS A records pointing portal FQDNs to ISE node IPs
-- DNS provider with API access (for automated DNS challenges)
+### ISE Configuration
 
-## DNS Configuration
+1. **Enable ISE Open API**
+   - Navigate to **Administration > System > Settings > API Service Settings**
+   - Enable **API Service**
+
+2. **Create an API Admin Account**
+   - Navigate to **Administration > System > Admin Access > Administrators > Admin Users**
+   - Click **Add > Create an Admin User**
+   - Set username (e.g., `netSSL-API`) and a strong password
+   - Assign admin group: **Super Admin** (or a custom group with certificate management permissions)
+
+3. **Import Let's Encrypt CA Certificates to Trust Store**
+
+   ISE must trust the Let's Encrypt certificate chain before it will accept a signed certificate. Import these to the ISE trust store (**Administration > System > Certificates > Trusted Certificates > Import**):
+
+   | Certificate | Subject | Download |
+   |-------------|---------|----------|
+   | Intermediate | `CN=R12, O=Let's Encrypt, C=US` | [R12](https://letsencrypt.org/certs/2024/r12.pem) |
+   | Root | `CN=ISRG Root X1` | [ISRG Root X1](https://letsencrypt.org/certs/isrgrootx1.pem) |
+
+   > **Important:** Check which intermediate signed your certificate (R11, R12, R13, etc.) and ensure that specific intermediate is in the trust store. netSSL will attempt to upload these automatically, but manual pre-import avoids issues with ISE's XML parser and the apostrophe in "Let's Encrypt" (see [Known Issues](#known-issues)).
+
+4. **Resolve Self-Signed Certificate Conflict** (Critical for API CSR + Bind method)
+
+   ISE ships with a default self-signed certificate (CN=`<hostname>`) in both the System and Trusted certificate stores. The bind API returns **409** if a trusted certificate with the same CN already exists.
+
+   The self-signed cert often can't be deleted directly because it's referenced by the ISE Internal CA certificate (#00003) in a circular dependency.
+
+   **Fix:** Replace the default self-signed system certificate with one using a different CN:
+
+   1. Navigate to **Administration > System > Certificates > System Certificates**
+   2. Select the "Default self-signed server certificate"
+   3. Click **Replace Self-Signed Certificate** (or generate a new self-signed cert)
+   4. Set the CN to something that won't conflict (e.g., `ise01.local`)
+   5. Submit
+
+   This updates both the system and trusted certificate stores, removing the CN conflict. The self-signed cert isn't serving any purpose once you install a real certificate.
+
+### DNS Configuration
 
 Create DNS A records pointing to your ISE node(s):
 
 ```
-ise-admin.automate.builders    → 10.10.20.77    # Admin portal
-guest1.automate.builders       → 10.10.20.77    # Guest portal (node 1)
-guest2.automate.builders       → 10.10.20.78    # Guest portal (node 2)
-sponsor.automate.builders      → 10.10.20.77    # Sponsor portal
+ise01.automate.builders    → 192.168.20.148    # ISE node
+guest1.automate.builders   → 192.168.20.148    # Guest portal URL
+portal.automate.builders   → 192.168.20.148    # Sponsor portal URL
 ```
 
-> **Important:** Set proxy status to **DNS only** (gray cloud) in Cloudflare — do not proxy ISE traffic.
+> **Important:** If using Cloudflare, set proxy status to **DNS only** (gray cloud) — do not proxy ISE traffic.
 
-## Adding an ISE Connection
+## Adding an ISE Connection in netSSL
 
-### Required Fields
+### Step 1: Basic Info
+
+Select **Cisco ISE** as the application type and give your connection a name.
+
+![netSSL ISE Basic Info](images/ise/netssl-ise-basic-info.png)
+
+### Step 2: Authentication
+
+Enter your ISE Primary Admin Node (PAN) FQDN and the API admin credentials.
 
 | Field | Description | Example |
 |-------|-------------|---------|
-| **Name** | Friendly name | `ISE Guest Portal` |
-| **Application Type** | Select `ise` | `ise` |
-| **Application Subtype** | `admin` or `guest` | `guest` |
-| **Portal URL** | Full ISE portal URL | `https://guest1.automate.builders:8443` |
-| **ISE Nodes** | Comma-separated node IPs/FQDNs | `10.10.20.77, 10.10.20.78` |
+| **ISE Admin Node (PAN)** | FQDN of the Primary Admin Node | `ise01.automate.builders` |
 | **Username** | ISE API admin username | `netSSL-API` |
 | **Password** | ISE API admin password | `*****` |
-| **SSL Provider** | Certificate authority | `letsencrypt` or `zerossl` |
-| **DNS Provider** | DNS service for challenges | `cloudflare` |
 
-### CSR Options
+![netSSL ISE Authentication](images/ise/netssl-ise-authentication.png)
 
-| Field | Description |
-|-------|-------------|
-| **ISE Certificate** | Paste a pre-generated CSR, or use the Generate CSR button |
-| **ISE Private Key** | Paste the matching private key |
+### Step 3: Certificate Configuration
 
-> **Tip:** Use the built-in **Generate CSR** button to create a CSR and private key directly in netSSL. This fills both fields automatically.
+The certificate tab lets you configure what the certificate is for, which nodes to include, and how to generate the CSR.
 
-### ISE Certificate Import Config (Optional)
+![netSSL ISE Certificate Tab](images/ise/netssl-ise-certificate-tab.png)
 
-JSON configuration controlling which ISE services use the certificate:
+#### Certificate Purpose
 
-```json
-{
-  "admin": false,
-  "eap": false,
-  "radius": false,
-  "pxgrid": false,
-  "ims": false,
-  "portal": true,
-  "portalGroupTag": "Default Portal Certificate Group"
-}
-```
+Select what the certificate will be used for. This determines which ISE service roles are assigned during import:
+
+| Purpose | Port | Roles Assigned |
+|---------|------|----------------|
+| **Multi-Use** | 443 | Admin, Portal, EAP, RADIUS DTLS |
+| **Admin** | 443 | Admin |
+| **Guest Portal** | 8443 | Portal |
+| **Sponsor Portal** | 8445 | Portal |
+| **EAP Authentication** | 443 | EAP |
+| **DTLS Authentication** | 443 | RADIUS DTLS |
+| **SAML** | 443 | SAML |
+
+#### ISE Node FQDNs
+
+The primary node where the CSR is generated. The first node becomes the certificate's Common Name (CN).
+
+#### Additional SANs
+
+Additional Subject Alternative Names to include in the certificate. For portal certificates, this is typically the portal URL (e.g., `guest1.automate.builders`).
+
+#### SSL & DNS Provider
+
+- **SSL Provider:** `Let's Encrypt` (recommended) or `ZeroSSL`
+- **DNS Provider:** Your DNS provider with API access (e.g., `Cloudflare`)
+
+#### CSR Source
+
+- **Generate via ISE API (Recommended):** netSSL generates the CSR on ISE via the Open API. The private key stays on ISE. The signed certificate is bound back to the pending CSR.
+- **Paste from ISE GUI:** Manually generate a CSR in the ISE GUI, copy the PEM, and paste it into netSSL.
+
+#### ISE GUI CSR Generation (Reference)
+
+If generating the CSR manually in the ISE GUI, navigate to **Administration > System > Certificates > Certificate Signing Requests > Generate Certificate Signing Requests**:
+
+![ISE CSR Generation - Multi-Use](images/ise/ise-csr-multi.png)
+
+Add all required SANs (the ISE node FQDN is automatically included):
+
+![ISE CSR SAN Configuration](images/ise/ise-csr-san.png)
+
+#### Advanced: Import Configuration JSON
+
+The collapsible JSON section at the bottom shows the exact configuration that will be sent to ISE when importing/binding the certificate. This is auto-generated based on your purpose selection but can be manually edited for advanced use cases.
+
+### Step 4: Advanced Settings
+
+- **Auto Renew Certificate:** Enable to automatically renew before expiration (requires API-based DNS provider)
+- **Enable Connection:** Toggle connection visibility on the dashboard
+
+![netSSL ISE Advanced Tab](images/ise/netssl-ise-advanced-tab.png)
 
 ## How Certificate Renewal Works
 
-### Step 1: CSR
+### API CSR + Bind Flow
 
-The system uses the CSR from the `ISE Certificate` field. This can be:
-- Generated via the built-in CSR wizard
-- Generated externally (OpenSSL, csrgenerator.com)
-
-### Step 2: DNS Challenge
-
-Same as VOS — creates `_acme-challenge.{domain}` TXT record, validates, then deletes.
-
-### Step 3: Trust Store Import
-
-CA certificates are imported to **all configured ISE nodes**:
+This is the default and recommended flow when CSR Source is set to "Generate via ISE API":
 
 ```
-POST /api/v1/certs/trusted-certificate/import
+1. Generate CSR on ISE          POST /api/v1/certs/certificate-signing-request
+2. Export CSR PEM                GET  /api/v1/certs/certificate-signing-request/export/{host}/{id}
+3. Request cert from LE          ACME DNS-01 challenge (automated via DNS provider API)
+4. Upload CA certs to ISE        POST /api/v1/certs/trusted-certificate/import (skips if already present)
+5. Bind signed cert to CSR       POST /api/v1/certs/signed-certificate/bind
 ```
 
-Both the intermediate certificate (R11/R12/R13) and root certificate (ISRG Root X1) are uploaded. The system continues even if some nodes fail — partial success is acceptable.
+**Key details:**
+- The private key **never leaves ISE** — ISE generates the key pair when creating the CSR
+- If a CSR with the same Friendly Name already exists (409), netSSL automatically deletes it and retries
+- CA certificates are fingerprint-matched — if already present in the trust store, the upload is skipped
+- The bind uses the leaf certificate only (not the full chain)
 
-Results are logged per node:
-- ✅ Node 10.10.20.77: CA certificates imported successfully
-- ⚠️ Node 10.10.20.78: Already exists (skipped)
-- ❌ Node 10.10.20.79: Connection timeout
+### Local CSR + Import Flow
 
-### Step 4: Identity Certificate Import
-
-The domain certificate + private key are imported to all ISE nodes:
+Used when CSR Source is set to "Paste from ISE GUI" or when the bind flow fails:
 
 ```
-POST /api/v1/certs/system-certificate/import
+1. Use provided/pasted CSR       (from ISE GUI or local generation)
+2. Request cert from LE           ACME DNS-01 challenge
+3. Upload CA certs to ISE         POST /api/v1/certs/trusted-certificate/import
+4. Import cert + key to ISE       POST /api/v1/certs/system-certificate/import
 ```
 
-At least one node must succeed for the renewal to be marked successful.
+> **Note:** This method requires the private key to be available. When using a CSR from the ISE GUI, the private key stays on ISE and isn't available for the import API — use the API CSR + Bind method instead.
 
-### Step 5: Portal Configuration (Manual — Guest Portal Only)
+## ISE Trust Store Requirements
 
-After the first certificate import, update the ISE portal settings:
+ISE requires the complete CA chain in its trust store before accepting a certificate:
 
-1. Navigate to **Work Centers** > **Guest Access** > **Portals & Components** > **Guest Portals**
-2. Select your Guest Portal
-3. Update **FQDN** from IP address to domain name (e.g., `guest1.automate.builders`)
-4. Select the imported certificate under **Certificate Template**
-5. Click **Save**
+```
+ise01.automate.builders (Leaf — bound/imported as system cert)
+└── R12 (Let's Encrypt Intermediate — must be in trust store)
+    └── ISRG Root X1 (Let's Encrypt Root — must be in trust store)
+```
 
-For Sponsor Portal: same process under **Sponsor Portals** (default port 8445).
-
-> **Note:** This manual step is only needed once. Subsequent renewals automatically replace the certificate.
+netSSL automatically uploads CA certificates and skips any that are already present (fingerprint match).
 
 ## Known Issues
 
-### Let's Encrypt Apostrophe Bug
+### Self-Signed Certificate Conflict (409 on Bind)
 
-**Issue:** Cisco ISE's XML-based API rejects certificate uploads containing apostrophes in the subject or issuer fields. Let's Encrypt certificates include `O=Let's Encrypt` which contains an apostrophe.
+**Error:** `Failed to bind certificate because there are one or more trusted certificate(s) with the same subject name and issuer but having a different serial number`
+
+**Cause:** ISE's default self-signed cert has the same CN as the certificate you're trying to bind. The self-signed cert exists in the trusted certificate store and can't be deleted due to a circular dependency with the ISE Internal CA cert.
+
+**Fix:** Replace the self-signed cert with a different CN (e.g., `ise01.local`). See [Prerequisites](#resolve-self-signed-certificate-conflict-critical-for-api-csr--bind-method).
+
+netSSL also attempts to automatically resolve this by stripping trust roles from conflicting certificates before binding.
+
+### pxGrid and ISE Messaging Roles Require clientAuth EKU
+
+**Error:** `Certificate for pxGrid/IMS must contain both client and server authentication in the Extended Key Usage (EKU) extension`
+
+**Cause:** Let's Encrypt certificates only include `serverAuth` in their EKU. ISE requires both `serverAuth` and `clientAuth` for pxGrid and ISE Messaging roles.
+
+**Fix:** netSSL automatically strips pxGrid and IMS roles when using Let's Encrypt. For these roles, you need a certificate from a CA that issues dual-purpose certificates, or use ISE's internal CA.
+
+### Let's Encrypt Apostrophe in Subject
+
+**Issue:** ISE's API may reject certificate uploads containing apostrophes in the subject or issuer fields. Let's Encrypt certificates include `O=Let's Encrypt` which contains an apostrophe.
 
 **Impact:** Trust certificate upload fails with "Security Check Failed" (HTTP 400).
 
 **Workarounds:**
-1. **Use ZeroSSL** as your SSL provider instead of Let's Encrypt — ZeroSSL certificates don't contain apostrophes
-2. **Manually upload** the trust certificates (ISRG Root X1 and R11/R12/R13) via ISE GUI, then let netSSL handle identity certificate import
-3. **Check if trust certs are already installed** — if they're already in the ISE trust store from a previous manual upload, the identity cert import will succeed
+1. **Manually pre-import** the CA certificates (ISRG Root X1 and R12) via the ISE GUI — netSSL will skip the upload if they're already present
+2. **Use ZeroSSL** as your SSL provider — ZeroSSL certificates don't contain apostrophes
 
-**Reference:** [Cisco Community Discussion](https://community.cisco.com/t5/identity-services-engine-ise/ise-3-2-p7-fails-to-install-certificate-with-let-s-encrypt/m-p/5115129)
+### ISE WAF Security Check
 
-### Root Certificate Not in Chain
+**Error:** `Security Check Failed` (HTTP 400) on POST/PUT/DELETE requests.
 
-Let's Encrypt may only provide the intermediate certificate in the chain. netSSL automatically extracts and includes ISRG Root X1 when it's missing.
+**Cause:** ISE's web application firewall requires `Referer` and `Origin` headers on mutating API requests.
 
-### Multi-Node Clusters
-
-Certificate import is attempted on all nodes in the `ISE Nodes` list. If some nodes fail:
-- The renewal is still marked successful if at least one node succeeds
-- Failed nodes are logged with error details
-- Retry by running renewal again
-
-## Certificate Chain
-
-### Production
-
-```
-guest1.automate.builders (Leaf)
-└── R11/R12/R13 (Let's Encrypt Intermediate)
-    └── ISRG Root X1 (Let's Encrypt Root)
-```
-
-### Trust Store Requirements
-
-ISE requires **both** CA certificates in its trust store before accepting an identity certificate:
-
-| Certificate | Subject | Required |
-|-------------|---------|----------|
-| Intermediate | `CN=R12, O=Let's Encrypt` | Yes |
-| Root | `CN=ISRG Root X1, O=Internet Security Research Group` | Yes |
+**Fix:** This is handled automatically by netSSL — `Referer: https://<hostname>/admin/` and `Origin: https://<hostname>` headers are included on all non-GET requests.
 
 ## Verification
 
-### Test DNS Resolution
+### Test Certificate via CLI
 
 ```bash
-nslookup guest1.automate.builders
-```
+# Admin portal (port 443)
+openssl s_client -connect ise01.automate.builders:443 -servername ise01.automate.builders 2>/dev/null | openssl x509 -noout -subject -issuer -dates
 
-### Test Certificate
-
-```bash
 # Guest portal (port 8443)
 openssl s_client -connect guest1.automate.builders:8443 -servername guest1.automate.builders 2>/dev/null | openssl x509 -noout -subject -issuer -dates
-
-# Admin portal (port 443)
-openssl s_client -connect ise-admin.automate.builders:443 -servername ise-admin.automate.builders 2>/dev/null | openssl x509 -noout -subject -issuer -dates
-```
-
-### Check Certificate Expiration
-
-```bash
-echo | openssl s_client -connect guest1.automate.builders:8443 2>/dev/null | openssl x509 -noout -dates
 ```
 
 ### Check ISE Trust Store via API
 
 ```bash
-curl -sk -u admin:password https://ise-node:443/api/v1/certs/trusted-certificate | python3 -m json.tool
+curl -sk -u netSSL-API:password https://ise01.automate.builders/api/v1/certs/trusted-certificate | python3 -m json.tool
 ```
 
-## ISE API Admin Account Setup
+### Check ISE System Certificates via API
 
-For netSSL to manage certificates, create a dedicated API admin account in ISE:
+```bash
+curl -sk -u netSSL-API:password https://ise01.automate.builders/api/v1/certs/system-certificate/ise01.automate.builders | python3 -m json.tool
+```
 
-1. Navigate to **Administration** > **System** > **Admin Access** > **Administrators** > **Admin Users**
-2. Click **Add** > **Create an Admin User**
-3. Set username (e.g., `netSSL-API`) and password
-4. Assign admin group: **Super Admin** (or a custom group with certificate management permissions)
-5. Enable the ISE Open API: **Administration** > **System** > **Settings** > **API Service Settings** > Enable **API Service**
+## Portal Configuration (Guest/Sponsor — One-Time Setup)
+
+After the first certificate import, update the ISE portal settings to use the new certificate:
+
+1. Navigate to **Work Centers > Guest Access > Portals & Components > Guest Portals**
+2. Select your Guest Portal
+3. Under **Portal Settings**, update the **FQDN** to your portal URL (e.g., `guest1.automate.builders`)
+4. Under **Portal Certificate**, select the imported certificate group tag (e.g., `My Default Portal Certificate Group`)
+5. Click **Save**
+
+For Sponsor Portal: same process under **Sponsor Portals** (default port 8445).
+
+> **Note:** This manual step is only needed once. Subsequent renewals automatically replace the certificate bound to the same portal group tag.
