@@ -1,5 +1,3 @@
-# VOS Setup (CUCM / CUC / CER)
-
 This guide covers certificate management for Cisco Voice Operating System (VOS) platforms including CUCM, CUC, CER, and IM&P.
 
 ## Overview

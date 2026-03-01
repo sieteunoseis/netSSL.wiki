@@ -1,5 +1,3 @@
-# General Setup (ESXi, PiKVM, Linux)
-
 This guide covers certificate management for general SSH-accessible systems — VMware ESXi, PiKVM, Linux servers, or any host that accepts certificate files via SFTP.
 
 ## Overview

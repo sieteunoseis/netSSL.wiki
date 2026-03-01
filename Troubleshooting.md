@@ -1,5 +1,3 @@
-# Troubleshooting
-
 Common issues and solutions for netSSL certificate management.
 
 ## Docker Permission Issues

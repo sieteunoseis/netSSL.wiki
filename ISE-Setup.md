@@ -1,5 +1,3 @@
-# ISE Setup
-
 This guide covers automated certificate management for Cisco Identity Services Engine (ISE) using Let's Encrypt via the ISE Open API.
 
 ## Overview

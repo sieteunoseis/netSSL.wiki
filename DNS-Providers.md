@@ -1,5 +1,3 @@
-# DNS Providers
-
 netSSL uses DNS-01 challenges to validate domain ownership with Let's Encrypt and ZeroSSL. This requires API access to your DNS provider to automatically create and delete TXT records.
 
 ## Supported Providers

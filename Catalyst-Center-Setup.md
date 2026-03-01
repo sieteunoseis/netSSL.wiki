@@ -1,5 +1,3 @@
-# Catalyst Center Setup
-
 This guide covers certificate management for Cisco Catalyst Center (formerly DNA Center / DNAC).
 
 ## Overview
