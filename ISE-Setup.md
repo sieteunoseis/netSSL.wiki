@@ -231,7 +231,20 @@ ISE supports multiple system certificates on the same node, each serving differe
 
 ### How ISE Identifies Certificates
 
-ISE uses the **certificate friendly name** as a unique key. If you import or bind two certificates with the **same name** on the same node, **the second one overwrites the first** — all SANs, roles, and the portal group tag from the first cert are lost.
+ISE uses two keys when matching certificates:
+
+1. **Friendly name** — If you import or bind two certificates with the **same name** on the same node, the second one overwrites the first.
+2. **Subject (CN)** — The bind API matches by Common Name. If two certificates share the same CN, the bind **replaces** the existing cert regardless of the friendly name.
+
+> **Critical:** When using the **API CSR + Bind** method, ISE generates the CSR with the node's FQDN as the CN (e.g., `ise01.example.com`). If two connections target the same ISE node and both use API CSR + Bind, they will have the same CN and **the second bind will overwrite the first certificate**.
+
+**To avoid this:** The second certificate must use a **different CSR method** (local CSR generation or paste from GUI) with a different CN (e.g., `sponsor.otherdomain.com` instead of `ise01.example.com`). Use the **import API** instead of bind for the second cert — import matches by friendly name, not subject.
+
+| Connection   | CSR Method         | CN                        | Install Method | Safe?                            |
+| ------------ | ------------------ | ------------------------- | -------------- | -------------------------------- |
+| Connection 1 | API CSR + Bind     | `ise01.example.com`       | Bind           | Yes                              |
+| Connection 2 | API CSR + Bind     | `ise01.example.com`       | Bind           | **No — overwrites Connection 1** |
+| Connection 2 | Local CSR + Import | `sponsor.otherdomain.com` | Import         | Yes — different CN               |
 
 ### Setting Up Multiple Certificates
 
