@@ -1,77 +1,57 @@
-netSSL uses DNS-01 challenges to validate domain ownership with Let's Encrypt and ZeroSSL. This requires API access to your DNS provider to automatically create and delete TXT records.
+netSSL uses DNS-01 challenges to validate domain ownership. This requires API access to your DNS provider to automatically create and delete TXT records.
 
 ## Supported Providers
 
-| Provider | Status | Required API Keys |
-|----------|--------|------------------|
-| **Cloudflare** | Fully implemented | `CF_KEY`, `CF_ZONE` |
-| **AWS Route53** | Fully implemented | `AWS_ACCESS_KEY`, `AWS_SECRET_KEY`, `AWS_ZONE_ID` |
-| **DigitalOcean** | Fully implemented | `DO_KEY` |
-| **Azure DNS** | Skeleton | `AZURE_SUBSCRIPTION_ID`, `AZURE_RESOURCE_GROUP`, `AZURE_ZONE_NAME` |
-| **Google Cloud DNS** | Skeleton | `GOOGLE_PROJECT_ID`, `GOOGLE_ZONE_NAME` |
-| **Custom (Manual)** | Fully implemented | None |
+| Provider             | Status      | Required Keys                                                      |
+| -------------------- | ----------- | ------------------------------------------------------------------ |
+| **Cloudflare**       | Implemented | `CF_KEY`, `CF_ZONE`, `CF_ZONE_MAP` (auto-managed)                  |
+| **AWS Route53**      | Implemented | `AWS_ACCESS_KEY`, `AWS_SECRET_KEY`, `AWS_ZONE_ID`                  |
+| **DigitalOcean**     | Implemented | `DO_KEY`                                                           |
+| **Azure DNS**        | Skeleton    | `AZURE_SUBSCRIPTION_ID`, `AZURE_RESOURCE_GROUP`, `AZURE_ZONE_NAME` |
+| **Google Cloud DNS** | Skeleton    | `GOOGLE_PROJECT_ID`, `GOOGLE_ZONE_NAME`                            |
+| **Custom (Manual)**  | Implemented | None (no auto-renewal)                                             |
 
 ## How DNS Challenges Work
 
-1. netSSL requests a certificate from Let's Encrypt
-2. Let's Encrypt provides a validation token
-3. netSSL creates a DNS TXT record: `_acme-challenge.your-domain.example.com` with the token value
-4. Let's Encrypt queries DNS to verify the record exists
-5. Once validated, the certificate is issued
-6. netSSL deletes the TXT record
+1. netSSL requests a cert from Let's Encrypt
+2. LE returns a validation token
+3. netSSL creates TXT record `_acme-challenge.<domain>` with the token
+4. LE verifies the record
+5. Cert is issued, TXT record deleted
 
-This entire process is automated when using an API-based DNS provider.
+All automated with API-based providers.
 
 ## Cloudflare
 
-### Getting Your API Key
+### API Key
 
-1. Log into [Cloudflare Dashboard](https://dash.cloudflare.com)
-2. Click your profile icon (top right) > **My Profile**
-3. Go to **API Tokens** tab
-4. Under **Global API Key**, click **View**
-5. Copy the API key
+Cloudflare Dashboard → profile icon → **My Profile** → **API Tokens** → view **Global API Key** (or create a scoped API Token with Zone:Read + DNS:Edit).
 
-### Getting Your Zone ID
+### Multi-Zone Setup (Recommended)
 
-1. In Cloudflare Dashboard, select your domain
-2. Scroll down on the **Overview** page
-3. Find **Zone ID** in the right sidebar under **API**
-4. Copy the Zone ID
+netSSL fetches your zones from the Cloudflare API and lets you pick which ones to manage. One `CF_KEY` covers all selected zones; `CF_ZONE` becomes a comma-separated list and netSSL auto-routes each FQDN to the correct zone via longest-suffix match.
 
-### Configuration
+1. API Keys & Settings → **Cloudflare** tab
+2. Paste `CF_KEY` → **Save**
+3. Click **Refresh Zones** (under the CF_ZONE label)
+4. Checkbox list of all zones your key can read → tick the zones netSSL should manage
+5. **Save Selection** — persists `CF_ZONE` (zone IDs) and `CF_ZONE_MAP` (zone name ↔ id cache)
 
-| Setting | Value |
-|---------|-------|
-| `CF_KEY` | Your Global API Key |
-| `CF_ZONE` | Your Zone ID |
+Click **Refresh Zones** again any time you add/remove a zone in Cloudflare. netSSL does not poll; it only fetches when you click.
 
-Enter these in the netSSL **API Settings** page.
+### Notes
 
-### Cloudflare-Specific Notes
-
-- Ensure DNS records are set to **DNS only** (gray cloud) — do not proxy traffic through Cloudflare for services like CUCM, ISE, or ESXi
-- Cloudflare has additional methods for TXT record cleanup and verification
-- TXT records are automatically cleaned up after validation
+- Set DNS records to **DNS only** (gray cloud) — do not proxy UC traffic (CUCM/ISE/ESXi)
+- Single-zone tokens work the same way; the picker just shows one zone
+- TXT records cleaned up automatically after validation
 
 ## AWS Route53
 
-### Getting Your Credentials
+### Credentials
 
-1. Log into [AWS Console](https://console.aws.amazon.com)
-2. Go to **IAM** > **Users** > Create or select a user
-3. Create an access key under **Security credentials**
-4. Note the **Access Key ID** and **Secret Access Key**
+AWS Console → **IAM** → Users → create/select user → Security credentials → create access key.
 
-### Getting Your Hosted Zone ID
-
-1. Go to **Route 53** > **Hosted zones**
-2. Select your domain
-3. Copy the **Hosted zone ID** from the details panel
-
-### Required IAM Permissions
-
-The IAM user needs these permissions:
+### IAM Permissions
 
 ```json
 {
@@ -95,72 +75,52 @@ The IAM user needs these permissions:
 }
 ```
 
-### Configuration
+### Hosted Zone ID
 
-| Setting | Value |
-|---------|-------|
-| `AWS_ACCESS_KEY` | Your IAM Access Key ID |
-| `AWS_SECRET_KEY` | Your IAM Secret Access Key |
-| `AWS_ZONE_ID` | Your Route53 Hosted Zone ID |
+Route 53 → Hosted zones → select domain → copy **Hosted zone ID**.
+
+| Setting          | Value                 |
+| ---------------- | --------------------- |
+| `AWS_ACCESS_KEY` | IAM Access Key ID     |
+| `AWS_SECRET_KEY` | IAM Secret Access Key |
+| `AWS_ZONE_ID`    | Hosted Zone ID        |
 
 ## DigitalOcean
 
-### Getting Your API Token
+API token: DigitalOcean Control Panel → **API** → **Tokens/Keys** → Generate New Token → **Write** scope.
 
-1. Log into [DigitalOcean Control Panel](https://cloud.digitalocean.com)
-2. Go to **API** > **Tokens/Keys**
-3. Click **Generate New Token**
-4. Give it a name and select **Write** scope
-5. Copy the token
+| Setting  | Value                  |
+| -------- | ---------------------- |
+| `DO_KEY` | DigitalOcean API Token |
 
-### Configuration
+## Custom (Manual)
 
-| Setting | Value |
-|---------|-------|
-| `DO_KEY` | Your DigitalOcean API Token |
+For providers without API support:
 
-## Custom (Manual DNS)
+1. Start cert request → netSSL displays TXT record name + value
+2. You manually create the record in your DNS provider
+3. Click Verify in netSSL to proceed
+4. After validation, manually delete the record
 
-For DNS providers without API support, use the **Custom** provider. This requires manual intervention:
-
-1. When you request a certificate, netSSL displays the TXT record name and value
-2. You manually create the TXT record in your DNS provider's dashboard
-3. Click "Verify" in netSSL to proceed
-4. After validation, manually delete the TXT record
-
-> **Important:** Custom DNS does **not** support auto-renewal. You must manually handle DNS challenges each time.
+**No auto-renewal** with custom DNS.
 
 ## Configuring API Keys
 
-1. Open netSSL dashboard
-2. Click the **gear icon** (API Settings) in the sidebar
-3. Select your DNS provider from the dropdown
-4. Enter the required API keys
-5. Click **Save**
-
-API keys are stored encrypted in the SQLite database.
-
-## Choosing a DNS Provider
-
-| Consideration | Recommendation |
-|---------------|---------------|
-| Most popular, easiest setup | **Cloudflare** (free tier available) |
-| Already using AWS | **Route53** |
-| Already using DigitalOcean | **DigitalOcean** |
-| No API access to DNS | **Custom** (manual, no auto-renewal) |
+Dashboard → gear icon (API Keys & Settings) → select provider tab → enter keys → Save. Stored in SQLite.
 
 ## Troubleshooting
 
-### DNS Propagation Delays
+| Issue                  | Check                                                                  |
+| ---------------------- | ---------------------------------------------------------------------- |
+| "DNS record not found" | API keys correct, zone ID matches the domain, user has write perms     |
+| Propagation delay      | Normal 30–120s; netSSL polls via MXToolbox before submitting challenge |
+| Repeated failures      | LE limits 5 failed validations/hour/domain — use staging for testing   |
 
-After creating a TXT record, it may take 30-120 seconds to propagate. netSSL uses [MXToolbox](https://mxtoolbox.com) to verify propagation before submitting the challenge.
+## Choosing a Provider
 
-### "DNS record not found" Error
-
-- Verify your API keys are correct
-- Check that the Zone ID matches the domain you're requesting a certificate for
-- Ensure your DNS provider API user has write permissions
-
-### Rate Limits
-
-Let's Encrypt has a limit of **5 failed validations per hour per domain**. If DNS challenges are failing repeatedly, wait an hour before retrying. Use staging environment for testing.
+| Consideration                     | Recommendation                   |
+| --------------------------------- | -------------------------------- |
+| Easiest setup, multi-zone support | Cloudflare (free tier)           |
+| Already on AWS                    | Route53                          |
+| Already on DigitalOcean           | DigitalOcean                     |
+| No API available                  | Custom (manual, no auto-renewal) |

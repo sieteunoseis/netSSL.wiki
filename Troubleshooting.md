@@ -219,8 +219,8 @@ See [[ISE Setup#Known Issues]] for details.
 2. In ISE admin, go to **Work Centers > Guest Access > Portals & Components**
 3. Select the appropriate portal (Guest Portal, Sponsor Portal, etc.)
 4. Under **Portal Settings**:
-   - Set the **FQDN** to the portal URL (e.g., `sponsor.automatebuilders.work`)
-   - Set the **Portal Certificate** to the matching certificate group tag (e.g., "AutomateBuilders Work Portal")
+   - Set the **FQDN** to the portal URL (e.g., `sponsor.example.com`)
+   - Set the **Portal Certificate Group Tag** to the per-connection tag netSSL generated (format: `netSSL <conn name> <portal labels>`, visible in the connection's Import Configuration JSON)
 5. Click **Save**
 
 **Monitored ports by purpose:**
@@ -233,6 +233,23 @@ See [[ISE Setup#Known Issues]] for details.
 | EAP Authentication | 443          |
 
 > **Note:** This is a one-time setup per portal. Subsequent certificate renewals automatically replace the cert bound to the same portal group tag — no ISE portal reconfiguration needed.
+
+### Local CSR Import 409 — "duplicate public key" or "Friendly Name already exists"
+
+**Symptom (renewal):** ISE rejects `POST /api/v1/certs/system-certificate/import` with HTTP 409.
+
+**Causes + fixes:**
+
+- **Duplicate public key** — same keypair reused on re-import. Handled automatically: netSSL regenerates the CSR + keypair from the stored subject on every renewal for local-mode connections. Nothing to do unless the rotation itself fails (check renewal log for "Regenerated local CSR + keypair").
+- **Friendly Name already exists** — ISE enforces name uniqueness for imports. Handled automatically: a timestamp suffix (`YYYYMMDD-HHMMSS`) is appended to the import `name` field. Old certs stay on ISE for rollback; prune manually via System Certificates when comfortable.
+
+### ISE `portalGroupTag` Rejected — "must match regex"
+
+**Symptom:** `POST .../certs/certificate-signing-request` returns 400: `portalGroupTag, must match "^[a-zA-Z0-9 ._/-]*$"`.
+
+**Cause:** ISE restricts the tag to alphanumerics, spaces, `.`, `_`, `/`, `-`. Anything else (`+`, `:`, etc.) rejected.
+
+**Fix:** netSSL sanitizes automatically on new saves. If you're seeing this on an older connection, edit and re-save so the tag regenerates with the sanitizer.
 
 ### ISE Multi-Node — Partial Failure
 
