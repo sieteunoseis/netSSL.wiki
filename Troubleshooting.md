@@ -9,6 +9,7 @@ Common issues and solutions for netSSL certificate management.
 **Cause:** The container runs as `appuser`. Host-mounted volumes must be writable by this user. This commonly happens after copying files from another machine via `scp`.
 
 **Fix:**
+
 ```bash
 # 1. Check the actual UID/GID (may vary between builds)
 docker exec netssl-dashboard id appuser
@@ -28,6 +29,7 @@ sudo chmod -R 755 db/ accounts/ logs/
 **Symptom:** Browser shows "Not Secure" or certificate warning after installation.
 
 **Causes:**
+
 1. **Using staging certificates** — Staging certs are not trusted by browsers
    - Check: Is `LETSENCRYPT_STAGING=true`?
    - Fix: Set `LETSENCRYPT_STAGING=false` and re-request the certificate
@@ -50,13 +52,14 @@ sudo chmod -R 755 db/ accounts/ logs/
 
 **Limits:**
 
-| Limit | Amount | Period |
-|-------|--------|--------|
-| Certificates per registered domain | 50 | Per week |
-| Duplicate certificates | 5 | Per week |
-| Failed validations | 5 | Per hour |
+| Limit                              | Amount | Period   |
+| ---------------------------------- | ------ | -------- |
+| Certificates per registered domain | 50     | Per week |
+| Duplicate certificates             | 5      | Per week |
+| Failed validations                 | 5      | Per hour |
 
 **Fix:**
+
 1. Wait for the rate limit window to pass
 2. Use staging environment (`LETSENCRYPT_STAGING=true`) for testing
 3. Check that DNS challenges are succeeding (failed challenges count against limits)
@@ -66,12 +69,14 @@ sudo chmod -R 755 db/ accounts/ logs/
 ### DNS Challenge Fails — "Record Not Found"
 
 **Causes:**
+
 1. **Wrong API keys** — Verify credentials in API Settings
 2. **Wrong Zone ID** — Ensure Zone ID matches the domain
 3. **Insufficient permissions** — API user needs write access to DNS records
 4. **Propagation delay** — TXT record hasn't propagated yet (usually 30-120 seconds)
 
 **Debug:**
+
 ```bash
 # Check if TXT record exists
 dig TXT _acme-challenge.your-domain.example.com +short
@@ -83,11 +88,13 @@ nslookup -type=TXT _acme-challenge.your-domain.example.com
 ### DNS Not Resolving — Host Not Found
 
 **Causes:**
+
 1. Missing A record for the hostname
 2. DNS propagation hasn't completed (can take up to 48 hours for new records)
 3. Cloudflare proxy enabled (should be DNS-only / gray cloud for UC services)
 
 **Fix:**
+
 ```bash
 # Verify DNS resolution
 nslookup your-host.example.com
@@ -103,12 +110,14 @@ nslookup your-host.example.com 8.8.8.8
 **Symptom:** "Permission denied" or timeout when connecting via SSH.
 
 **Causes:**
+
 1. **Wrong credentials** — Verify username/password
 2. **SSH not enabled** on target system
 3. **Firewall blocking** port 22
 4. **Algorithm mismatch** — Older systems may not support modern algorithms
 
 **Debug:**
+
 ```bash
 # Test SSH connection manually
 ssh -v username@hostname
@@ -130,11 +139,13 @@ ESXi uses `keyboard-interactive` authentication instead of standard `password` a
 **Symptom:** SSH connects but file upload fails.
 
 **Causes:**
+
 1. **Invalid remote path** — Directory doesn't exist on remote system
 2. **Permission denied** — User doesn't have write access to the target directory
 3. **Disk full** — No space on remote system
 
 **Fix:** Verify the path exists and is writable:
+
 ```bash
 ssh username@hostname "ls -la /path/to/directory/"
 ```
@@ -158,6 +169,7 @@ ssh username@hostname "ls -la /path/to/directory/"
 **Cause:** Service restart taking longer than 5 minutes.
 
 **Fix:** Restart manually:
+
 ```bash
 ssh admin@cucm-host.example.com
 admin: utils service restart Cisco Tomcat
@@ -170,6 +182,7 @@ admin: utils service restart Cisco Tomcat
 **Cause:** Let's Encrypt certificates contain an apostrophe in `O=Let's Encrypt` which breaks ISE's XML API parser.
 
 **Workarounds:**
+
 1. Use **ZeroSSL** instead of Let's Encrypt
 2. Manually upload trust certs via ISE GUI (identity cert import works fine)
 
@@ -180,6 +193,7 @@ See [[ISE Setup#Known Issues]] for details.
 **Cause:** ISE can't build a trust chain — intermediate and/or root certificate missing from trust store.
 
 **Fix:**
+
 1. Check ISE trust store: Administration > System > Certificates > Trusted Certificates
 2. Verify both **R11/R12/R13** (intermediate) and **ISRG Root X1** (root) are present
 3. If missing, import them manually or re-run renewal
@@ -187,10 +201,38 @@ See [[ISE Setup#Known Issues]] for details.
 ### ISE API Returns 401
 
 **Causes:**
+
 1. **Wrong credentials** — Verify username/password for the API admin account
 2. **API not enabled** — Enable ISE Open API in Administration > System > Settings > API Service Settings
 3. **Password changed** — If you updated the password in ISE, update it in netSSL too
 4. **Account locked** — Too many failed attempts may lock the account
+
+### "Connection Refused" on Portal Port After Cert Install
+
+**Symptom:** netSSL shows "Connection refused — the host is not accepting connections on this port" for an ISE connection after successfully installing a certificate.
+
+**Cause:** The certificate was installed on ISE, but the portal hasn't been configured to use it yet. ISE doesn't automatically serve a portal on a new FQDN — you need to assign the certificate and FQDN to the portal in ISE admin.
+
+**Fix:**
+
+1. Wait for ISE to finish restarting (if admin role was included — takes 10-20 minutes)
+2. In ISE admin, go to **Work Centers > Guest Access > Portals & Components**
+3. Select the appropriate portal (Guest Portal, Sponsor Portal, etc.)
+4. Under **Portal Settings**:
+   - Set the **FQDN** to the portal URL (e.g., `sponsor.automatebuilders.work`)
+   - Set the **Portal Certificate** to the matching certificate group tag (e.g., "AutomateBuilders Work Portal")
+5. Click **Save**
+
+**Monitored ports by purpose:**
+
+| Purpose            | Default Port |
+| ------------------ | ------------ |
+| Admin              | 443          |
+| Guest Portal       | 8443         |
+| Sponsor Portal     | 8445         |
+| EAP Authentication | 443          |
+
+> **Note:** This is a one-time setup per portal. Subsequent certificate renewals automatically replace the cert bound to the same portal group tag — no ISE portal reconfiguration needed.
 
 ### ISE Multi-Node — Partial Failure
 
@@ -205,6 +247,7 @@ See [[ISE Setup#Known Issues]] for details.
 **Cause:** Wrong credentials, locked account, or API access restricted.
 
 **Fix:** Verify credentials:
+
 ```bash
 curl -sk -X POST \
   -u admin:password \
@@ -216,6 +259,7 @@ curl -sk -X POST \
 **Cause:** Task error after multipart upload.
 
 **Debug:** Check renewal logs for the task failure reason. Common causes:
+
 - Private key doesn't match the certificate
 - Certificate format is invalid
 - Certificate already exists with the same CN
@@ -265,16 +309,16 @@ openssl rsa -noout -modulus -in private_key.pem | openssl md5
 
 ### Staging vs Production
 
-| Issue | Check |
-|-------|-------|
-| Certs not trusted | Is `LETSENCRYPT_STAGING=true`? |
-| Rate limits hit | Switch to staging for testing |
+| Issue                   | Check                                                            |
+| ----------------------- | ---------------------------------------------------------------- |
+| Certs not trusted       | Is `LETSENCRYPT_STAGING=true`?                                   |
+| Rate limits hit         | Switch to staging for testing                                    |
 | Wrong intermediate cert | Staging uses "Fake LE Intermediate", production uses R11/R12/R13 |
 
 ### Log Locations
 
-| Log | Location |
-|-----|----------|
-| Server console | Backend stdout/stderr |
+| Log             | Location                               |
+| --------------- | -------------------------------------- |
+| Server console  | Backend stdout/stderr                  |
 | Renewal history | `accounts/connection-{id}/renewal.log` |
-| Dashboard logs | Logs page (real-time WebSocket feed) |
+| Dashboard logs  | Logs page (real-time WebSocket feed)   |
