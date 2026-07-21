@@ -175,6 +175,28 @@ ssh admin@cucm-host.example.com
 admin: utils service restart Cisco Tomcat
 ```
 
+### OS Admin Password Expired — API/SSH Auth Failures
+
+**Symptom:** VOS API calls or SSH-triggered Tomcat restarts start failing with authentication errors for a connection that previously worked. `show account` at the CUCM CLI still lists the account, but login with the stored credentials fails.
+
+**Cause:** CUCM enforces a password max-age policy on OS Administration/CLI accounts (`administrator`, `cert_administrator`, etc. — see `show account` output). Once the password hits its max age it expires, and API/SSH auth using that account's credentials fails until it's reset. netSSL surfaces this as a generic auth failure, not an expiry-specific error.
+
+**Fix:**
+
+1. SSH/console into the CUCM CLI as a privilege-4 account (e.g. `administrator`).
+2. Reset the expired account's password:
+   ```
+   set password user <userid>
+   ```
+3. Update the new password in the netSSL connection's Username/Password fields.
+4. Disable expiry for that account so it doesn't silently break again:
+   ```
+   set password expiry user maximum-age disable <userid>
+   ```
+   (Confirm exact syntax for your release with `help set password expiry user maximum-age` — this is documented in Cisco's CLI Reference Guide → Set Commands.)
+
+> **Tip:** Whichever OS Admin account a VOS connection uses, disable password expiry for it up front (see [[VOS Setup#Prerequisites]]) — expired credentials break both cert operations and SSH restarts with no expiry-specific warning in the netSSL UI.
+
 ## ISE-Specific Issues
 
 ### "Security Check Failed" (HTTP 400)

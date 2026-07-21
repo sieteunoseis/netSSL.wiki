@@ -3,6 +3,7 @@ This guide covers certificate management for Cisco Voice Operating System (VOS) 
 ## Overview
 
 VOS connections use a fully automated workflow:
+
 1. CSR is generated via the VOS Platform API
 2. Certificate is requested from Let's Encrypt via DNS challenge
 3. CA certificates are uploaded to the VOS trust store
@@ -16,29 +17,31 @@ VOS connections use a fully automated workflow:
 - DNS provider with API access (for automated DNS challenges)
 - SSH access (optional, required for automatic service restart)
 
+> **Password expiry:** CUCM's OS Admin/CLI accounts (`administrator`, `cert_administrator`, etc.) are subject to a password max-age policy. If the account netSSL uses expires, API calls and SSH restarts fail with auth errors. Disable expiry for that account at the CLI: `set password expiry user maximum-age disable <userid>` — see [[Troubleshooting#OS Admin Password Expired — API/SSH Auth Failures]].
+
 ## Adding a VOS Connection
 
 ### Required Fields
 
-| Field | Description | Example |
-|-------|-------------|---------|
-| **Name** | Friendly name | `CUCM Publisher` |
-| **Application Type** | Select `vos` | `vos` |
-| **Hostname** | System hostname | `cucm01-pub` |
-| **Domain** | Domain name | `automate.builders` |
-| **Username** | OS Admin username | `administrator` |
-| **Password** | OS Admin password | `*****` |
-| **SSL Provider** | Certificate authority | `letsencrypt` or `zerossl` |
-| **DNS Provider** | DNS service for challenges | `cloudflare` |
+| Field                | Description                | Example                    |
+| -------------------- | -------------------------- | -------------------------- |
+| **Name**             | Friendly name              | `CUCM Publisher`           |
+| **Application Type** | Select `vos`               | `vos`                      |
+| **Hostname**         | System hostname            | `cucm01-pub`               |
+| **Domain**           | Domain name                | `automate.builders`        |
+| **Username**         | OS Admin username          | `administrator`            |
+| **Password**         | OS Admin password          | `*****`                    |
+| **SSL Provider**     | Certificate authority      | `letsencrypt` or `zerossl` |
+| **DNS Provider**     | DNS service for challenges | `cloudflare`               |
 
 ### Advanced Settings
 
-| Field | Description | Default |
-|-------|-------------|---------|
-| **Enable SSH** | Allow SSH for service restart | `false` |
-| **Auto Restart** | Restart Tomcat after cert install | `false` |
-| **Auto Renew** | Enable automatic renewal | `false` |
-| **Enabled** | Connection participates in monitoring | `true` |
+| Field            | Description                           | Default |
+| ---------------- | ------------------------------------- | ------- |
+| **Enable SSH**   | Allow SSH for service restart         | `false` |
+| **Auto Restart** | Restart Tomcat after cert install     | `false` |
+| **Auto Renew**   | Enable automatic renewal              | `false` |
+| **Enabled**      | Connection participates in monitoring | `true`  |
 
 > **Note:** Auto Restart requires Enable SSH to be turned on. The SSH credentials use the same username/password as the API.
 
@@ -135,6 +138,7 @@ The cron job checks daily and renews certificates expiring within 7 days. If an 
 **Cause:** Cached CSR on the VOS system.
 
 **Solution:** The system auto-clears cached CSRs. If it still fails, manually clear via VOS API:
+
 ```
 DELETE /platformcom/api/v1/certmgr/config/csr
 ```
@@ -150,6 +154,7 @@ DELETE /platformcom/api/v1/certmgr/config/csr
 **Cause:** Tomcat restart taking longer than 5 minutes, or SSH connection issues.
 
 **Solution:** Manually restart via SSH:
+
 ```bash
 ssh admin@cucm01-pub.automate.builders
 admin: utils service restart Cisco Tomcat
