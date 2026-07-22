@@ -74,7 +74,7 @@ GET  /platformcom/api/v1/certmgr/config/trust/certificate?service=tomcat  (check
 POST /platformcom/api/v1/certmgr/config/trust/certificates               (upload missing)
 ```
 
-The system checks which CA certs are already installed and only uploads missing ones (intermediate R11/R12/R13 and ISRG Root X1).
+The system checks which CA certs are already installed and only uploads missing ones (the Let's Encrypt intermediate and root — the specific names rotate over time, e.g. `R1x`/`E1x` or the newer `Root YR`/`Root YE` hierarchies).
 
 ### Step 4: Identity Certificate Upload
 
@@ -82,9 +82,9 @@ The system checks which CA certs are already installed and only uploads missing 
 POST /platformcom/api/v1/certmgr/config/identity/certificates
 ```
 
-Uploads the full certificate chain (leaf + intermediate + root) for the `tomcat` service.
+Uploads only the **leaf certificate** for the `tomcat` service — the CA chain (intermediate + root) was already uploaded to the trust store in Step 3.
 
-> **Requirement:** VOS requires the **complete chain** (leaf + intermediate + root). If any part is missing, the upload fails.
+> **Requirement:** send the leaf only here. VOS validates every entry in the `certificates` array against the pending CSR's keypair, so including the intermediate/root causes CUCM to reject the upload with a misleading `"CSR public key and Certificate public key do not match"` error.
 
 ### Step 5: Service Restart (Optional)
 
@@ -109,8 +109,8 @@ admin: utils service restart Cisco Tomcat
 
 ```
 cucm01-pub.automate.builders (Leaf)
-└── R11/R12/R13 (Let's Encrypt Intermediate)
-    └── ISRG Root X1 (Let's Encrypt Root)
+└── Let's Encrypt Intermediate (name rotates — check current chain with `openssl x509 -noout -issuer`)
+    └── Let's Encrypt Root
 ```
 
 ### Staging
@@ -168,7 +168,7 @@ openssl s_client -connect cucm01-pub.automate.builders:8443 -servername cucm01-p
 
 # Expected output
 # subject=CN = cucm01-pub.automate.builders
-# issuer=C = US, O = Let's Encrypt, CN = R12
+# issuer=C = US, O = Let's Encrypt, CN = <rotates, e.g. R12 or YR2 — not fixed>
 # notBefore=...
 # notAfter=...
 ```

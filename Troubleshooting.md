@@ -35,7 +35,7 @@ sudo chmod -R 755 db/ accounts/ logs/
    - Fix: Set `LETSENCRYPT_STAGING=false` and re-request the certificate
 2. **Missing CA certificates** — Intermediate or root cert not installed
    - Fix (VOS): netSSL uploads CA certs automatically. Check renewal logs for trust store errors.
-   - Fix (ISE): Ensure R11/R12/R13 and ISRG Root X1 are in ISE trust store.
+   - Fix (ISE): Use the **Check ISE Trust** button (Connection → Tools tab) to see exactly which intermediate/root certs are missing — the specific names rotate over time (see [[ISE Setup#Checking Trust Store Status]]).
    - Fix (General): Use `fullchain.pem` instead of `certificate.pem` in your web server config.
 
 ### Certificate Reuse — "No New Certificate Generated"
@@ -63,6 +63,29 @@ sudo chmod -R 755 db/ accounts/ logs/
 1. Wait for the rate limit window to pass
 2. Use staging environment (`LETSENCRYPT_STAGING=true`) for testing
 3. Check that DNS challenges are succeeding (failed challenges count against limits)
+
+### Checking Your Current Usage
+
+Let's Encrypt doesn't expose an API for checking remaining quota before you hit it — the only way to see actual issuance history is via public Certificate Transparency logs.
+
+- **[crt.sh](https://crt.sh/?q=example.com)** — search issued certs for a domain. Filter by `entry_timestamp` to count certs issued in the last 7 days (duplicate-cert limit) or the registered domain in the last week (per-domain limit).
+- **[letsdebug.net](https://letsdebug.net/)** — diagnoses common ACME failures (DNS, CAA records, rate limits) *before* you request a cert, so you can catch a problem without spending a rate-limit attempt on it.
+
+Count certs issued for a domain (and subdomains) in the last 7 days via crt.sh's JSON API:
+
+```bash
+curl -s "https://crt.sh/?q=example.com&output=json" | python3 -c "
+import json, sys
+from datetime import datetime, timedelta
+data = json.load(sys.stdin)
+cutoff = datetime.utcnow() - timedelta(days=7)
+recent = {r['serial_number'] for r in data
+           if datetime.fromisoformat(r['entry_timestamp'].split('.')[0]) > cutoff}
+print(f'{len(recent)} certs logged for example.com in the last 7 days')
+"
+```
+
+> **Note:** crt.sh is a community-run service and occasionally returns `502` under load — retry rather than assuming your domain has a problem.
 
 ## DNS Issues
 
@@ -201,24 +224,25 @@ admin: utils service restart Cisco Tomcat
 
 ### "Security Check Failed" (HTTP 400)
 
-**Cause:** Let's Encrypt certificates contain an apostrophe in `O=Let's Encrypt` which breaks ISE's XML API parser.
+**Cause:** ISE's Open API runs a WAF-style filter that flags the apostrophe in `O=Let's Encrypt` as a possible SQL-injection pattern and blocks the upload — not an XML parsing issue, a real ISE bug. This almost always fires on the CA-cert upload step, right before a `"Failed to verify certificate path"` (422) failure on the next step, since the chain never actually got uploaded.
 
 **Workarounds:**
 
-1. Use **ZeroSSL** instead of Let's Encrypt
-2. Manually upload trust certs via ISE GUI (identity cert import works fine)
+1. Run **Check ISE Trust** (Connection → Tools tab) to see exactly which cert is being rejected
+2. Pre-import that CA cert via the ISE GUI (Administration > System > Certificates > Trusted Certificates > Import — the GUI doesn't hit the same WAF filter)
+3. Use **ZeroSSL** instead of Let's Encrypt (no apostrophe in its `O=` field)
 
 See [[ISE Setup#Known Issues]] for details.
 
 ### "Failed to Verify Certificate Path" (HTTP 422)
 
-**Cause:** ISE can't build a trust chain — intermediate and/or root certificate missing from trust store.
+**Cause:** ISE can't build a trust chain — intermediate and/or root certificate missing from trust store. Often the downstream symptom of a "Security Check Failed" a few lines earlier in the renewal log (see above).
 
 **Fix:**
 
-1. Check ISE trust store: Administration > System > Certificates > Trusted Certificates
-2. Verify both **R11/R12/R13** (intermediate) and **ISRG Root X1** (root) are present
-3. If missing, import them manually or re-run renewal
+1. Run **Check ISE Trust** (Connection → Tools tab) — it walks this connection's actual chain and tells you exactly which cert is missing, rather than guessing
+2. Import the missing cert via Administration > System > Certificates > Trusted Certificates
+3. Re-run renewal
 
 ### ISE API Returns 401
 
@@ -352,7 +376,7 @@ openssl rsa -noout -modulus -in private_key.pem | openssl md5
 | ----------------------- | ---------------------------------------------------------------- |
 | Certs not trusted       | Is `LETSENCRYPT_STAGING=true`?                                   |
 | Rate limits hit         | Switch to staging for testing                                    |
-| Wrong intermediate cert | Staging uses "Fake LE Intermediate", production uses R11/R12/R13 |
+| Wrong intermediate cert | Staging uses "Fake LE Intermediate"; production's intermediate name rotates over time — check with **Check ISE Trust** (ISE) or `openssl x509 -noout -issuer` (others) rather than assuming a fixed name |
 
 ### Log Locations
 

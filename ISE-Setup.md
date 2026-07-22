@@ -2,13 +2,14 @@ Automated certificate management for Cisco Identity Services Engine (ISE) via th
 
 ## CSR Methods
 
-netSSL supports three CSR sources for ISE certificates:
+netSSL supports two CSR sources for ISE certificates:
 
-| Method                                 | CN Control            | Private Key      | Install API     | Auto-Renewal                         |
-| -------------------------------------- | --------------------- | ---------------- | --------------- | ------------------------------------ |
-| **Generate via ISE API** (recommended) | ISE node FQDN (fixed) | Stays on ISE     | Bind            | Yes                                  |
-| **Paste from ISE GUI**                 | Any CN                | Stays on ISE     | Bind (one-time) | No — pending CSR consumed after bind |
-| **Generate locally**                   | Any CN                | Stored in netSSL | Import          | Yes — keypair regenerated each cycle |
+| Method                   | Primary Hostname (CN)                                                                                        | Private Key      | Install API | Auto-Renewal                         | Requirements                                                                                                                                     | Best For                                                                                            |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------- | ----------------- | ----------- | -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| **Generate via ISE API** | ISE node FQDN (fixed), and that FQDN is *always* added as a SAN too — a Cisco API requirement, not configurable | Stays on ISE     | Bind        | Yes                                    | The ISE admin node's own FQDN must be included in the certificate's SAN list — you can't request a cert covering only a portal hostname this way    | One combined certificate covering both the ISE admin interface and guest/sponsor portals on the same node |
+| **Generate locally**     | Any CN you choose (e.g. your portal FQDN)                                                                       | Stored in netSSL | Import      | Yes — keypair regenerated each cycle   | None — the ISE node's own FQDN is *not* included unless you add it yourself as a SAN                                                                 | A dedicated guest/sponsor portal certificate, decoupled from the ISE admin interface                   |
+
+> Since Chrome 58 (2017), browsers validate hostnames only against the SAN list — the CN is ignored. Whatever ends up as the Primary Hostname (CN) is always duplicated into the SAN list automatically for this reason.
 
 ## Supported Roles
 
@@ -29,10 +30,8 @@ Public CA (Let's Encrypt, ZeroSSL) certificates support:
 
 1. **Enable Open API** — Administration > System > Settings > API Service Settings → enable API Service
 2. **Create API admin user** — Administration > System > Admin Access > Administrators > Admin Users → add user with **Super Admin** role (e.g. `netSSL-API`)
-3. **Import Let's Encrypt CA chain** to Trusted Certificates store:
-   - [R12 intermediate](https://letsencrypt.org/certs/2024/r12.pem) (or whichever intermediate signed your cert)
-   - [ISRG Root X1](https://letsencrypt.org/certs/isrgrootx1.pem)
-     netSSL attempts auto-upload but ISE's XML parser sometimes chokes on the apostrophe in `O=Let's Encrypt` — pre-import via GUI is the safe path.
+3. **Import the Let's Encrypt CA chain** to Trusted Certificates store — after adding the connection, use the **Check ISE Trust** button (Connection → Tools tab) to see exactly which root/intermediate certs this specific chain needs and whether ISE already trusts them. Let's Encrypt runs multiple parallel root hierarchies that rotate over time (e.g. `ISRG Root X1`/`X2`, `Root YR`, `Root YE` and their intermediates as of mid-2026) — don't hardcode a specific intermediate name from an old guide; always check current values against [letsencrypt.org/certificates](https://letsencrypt.org/certificates/) or the Check ISE Trust tool.
+   - netSSL attempts auto-upload, but ISE's Open API has a WAF rule that flags the apostrophe in `O=Let's Encrypt` as a possible SQL-injection pattern and blocks the request with `"Security Check Failed"` — this is a real ISE bug, not a netSSL one, and pre-importing the CA chain via the ISE GUI (Administration > System > Certificates > Trusted Certificates > Import) is the reliable workaround.
 4. **Resolve self-signed CN conflict** (only if using API CSR + Bind for the admin cert):
    ISE ships with a default self-signed cert (CN=`<hostname>`). Bind returns 409 if a trusted cert with the same CN exists.
    Fix: System Certificates → "Default self-signed server certificate" → **Replace Self-Signed Certificate** with a different CN like `ise01.local`.
@@ -77,21 +76,21 @@ Selecting Admin or EAP triggers a full ISE app-server restart on bind (10–20 m
 **Per-source defaults** when you pick a source on a fresh connection:
 
 - API → admin + guest + EAP + sponsor
-- GUI / Local → guest + sponsor
+- Local → guest + sponsor
 
 These can be toggled freely; manual changes are preserved when you switch sources.
 
-**ISE Node FQDNs** — primary node + secondaries. All nodes are added as SANs automatically (the primary also serves as the CN for API mode).
+**ISE Node FQDNs** — the ISE nodes the signed certificate is installed onto. These are deployment targets, not part of the certificate's identity — *except* in **Generate via ISE API** mode, where the primary node's FQDN is required as the certificate's Primary Hostname (CN) and SAN.
 
 **Local mode panel** (only when source = `Generate locally`):
 
-- **Certificate CN** — embedded as the CSR subject CN
+- **Primary Hostname (CN)** — embedded as the CSR subject CN, typically your portal FQDN
 - **Subject Alternative Names** — comma-separated FQDNs added as SANs (CN is auto-included so you don't repeat it)
 - **Key Size** — RSA 2048/3072/4096
 - **Generate CSR & Key** button — opens the CSR wizard, returns CSR + private key into the textareas below
 - The rest of the form (provider, JSON config) stays hidden until generation completes
 
-**Decoded CSR summary** appears under the CSR PEM textarea for paste/local sources, showing CN, subject, SANs, key algo/size, signature algo so you can verify before saving.
+**Decoded CSR summary** appears under the CSR PEM textarea once a local CSR is generated, showing CN, subject, SANs, key algo/size, signature algo so you can verify before saving. A **Certificate Preview** panel at the bottom of the tab also shows a live summary (CN, SANs, O/OU/L/ST/C) built from whatever's currently filled in, even before generating.
 
 **Import Configuration JSON** (collapsible Advanced)
 Auto-generated from the purpose checkboxes. Notable fields:
@@ -132,10 +131,6 @@ Private key never leaves ISE. Friendly name conflicts (409) auto-deleted and ret
 ```
 
 Keypair rotation prevents ISE's HTTP 409 "duplicate public key" on re-import. Friendly name gets a fresh timestamp suffix each renewal so ISE's name-uniqueness check passes.
-
-### Paste from ISE GUI
-
-Same as API CSR + Bind for issuance, but the pending CSR on ISE is consumed after the first bind, so renewals don't work — use API CSR or Local for anything you want auto-renewed.
 
 ## Multiple Certificates on the Same ISE Node
 
@@ -188,16 +183,30 @@ ISE's default self-signed cert shares the CN. Replace it with a different CN (e.
 
 Public CAs only issue `serverAuth`. netSSL strips these roles automatically when using LE. Use ISE's internal CA for these certs.
 
-### ISE Apostrophe Bug
+### ISE Apostrophe Bug — "Security Check Failed" (HTTP 400)
 
-ISE's API may reject CA cert uploads containing apostrophes (`O=Let's Encrypt`). Workarounds:
+ISE's Open API runs a WAF-style input filter on mutating requests that flags an equals-sign-followed-by-apostrophe pattern (`='`) as a possible SQL-injection attempt. The apostrophe in `O=Let's Encrypt` — present in the CA cert's Issuer field — trips this filter and the upload is rejected with `"Security Check Failed"`, even though the certificate itself is completely valid. This is a real ISE bug (confirmed against multiple ISE versions), not a netSSL one.
 
-1. Pre-import CA certs via the ISE GUI
-2. Use ZeroSSL (no apostrophe in `O=`)
+Because the CA cert never actually gets uploaded, the *next* step — importing the identity certificate — typically fails right after with a **different** error: `"Failed to verify certificate path"` (HTTP 422), since ISE can't build a trust chain without that intermediate. If you see the 422, check the renewal log a few lines up for the 400 that caused it.
+
+Workarounds:
+
+1. Pre-import the CA chain via the ISE GUI (Administration > System > Certificates > Trusted Certificates > Import) — the GUI doesn't hit the same WAF filter as the Open API. Use **Check ISE Trust** (see below) to see exactly which certs are missing before doing this.
+2. Use ZeroSSL instead of Let's Encrypt (no apostrophe in its `O=` field)
 
 ### ISE WAF
 
 ISE requires `Referer` and `Origin` headers on mutating API calls. Handled automatically.
+
+## Checking Trust Store Status
+
+Every ISE+Let's Encrypt connection's **Tools** tab has a **Check ISE Trust** button. It:
+
+- Walks this connection's actual downloaded certificate chain and checks each link against ISE's trust store, including bridging up to the self-signed root even though Let's Encrypt never sends that cert directly
+- Cross-references every Let's Encrypt root/intermediate netSSL knows about (not just the ones this connection currently uses) against what's trusted on ISE, so you can pre-trust a rotation before it ever causes a renewal failure
+- Is exactly the diagnostic the "Security Check Failed" and "Failed to Verify Certificate Path" errors above call for — run it first before manually poking around ISE's Trusted Certificates list
+
+The known-CA list it checks against lives in `backend/src/data/le-intermediates.json` and refreshes automatically via a scheduled GitHub Action every 6 months (or run `npm run update-le-intermediates` manually).
 
 ## Verification
 

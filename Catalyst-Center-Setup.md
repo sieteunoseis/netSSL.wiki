@@ -161,8 +161,8 @@ Catalyst Center uses token-based authentication:
 
 ```
 cc-prod.automate.builders (Leaf)
-└── R11/R12/R13 (Let's Encrypt Intermediate)
-    └── ISRG Root X1 (Let's Encrypt Root)
+└── Let's Encrypt Intermediate (name rotates — check current chain with `openssl x509 -noout -issuer`)
+    └── Let's Encrypt Root
 ```
 
 ### Trust Store
@@ -220,7 +220,7 @@ openssl s_client -connect cc-prod.automate.builders:443 -servername cc-prod.auto
 
 # Expected output
 # subject=CN = cc-prod.automate.builders
-# issuer=C = US, O = Let's Encrypt, CN = R12
+# issuer=C = US, O = Let's Encrypt, CN = <rotates, e.g. R12 or YR2 — not fixed>
 # notBefore=...
 # notAfter=...
 ```
